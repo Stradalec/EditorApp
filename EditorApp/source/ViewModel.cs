@@ -37,7 +37,8 @@ namespace EditorApp.source
         public ObservableCollection<TemplateItem> Templates { get; } = new ObservableCollection<TemplateItem>
         {
             new TemplateItem { Id = "default", Title = "ГОСТ Р 7.0.100-2018" },
-            new TemplateItem { Id = "strict", Title = "ГОСТ Р 7.0.100-2018 (строгий)" }
+            new TemplateItem { Id = "strict", Title = "ГОСТ Р 7.0.100-2018 (строгий)" },
+            new TemplateItem { Id = "gost_7_0_11_2011", Title = "ГОСТ Р 7.0.11-2011 (диссертации и авторефераты)"}
         };
 
         [ObservableProperty]
@@ -136,7 +137,8 @@ namespace EditorApp.source
                 ProgressValue = 0;
 
 
-                string newDocumentPath = "original";
+                string? bibliographyPath = null;
+                string? linksPath = null;
                 var progressSteps = new List<(string name, int weight)>();
                 if (SelectedOptions.IsFormatActive)
                 {
@@ -178,7 +180,7 @@ namespace EditorApp.source
                     if (bibliography.Count > 0)
                     {
                         progressService.SetText("Сохранение файла...");
-                        newDocumentPath = await _documentService.SaveAsProcessedAsync(
+                        bibliographyPath = await _documentService.SaveAsProcessedAsync(
                             SelectedDocument.FilePath, bibliography, "list");
                     }
                     else if (!SelectedOptions.IsReferencesActive)
@@ -198,12 +200,12 @@ namespace EditorApp.source
                     progressService.SetText("Проверка ссылок");
                     var linkProgress = progressService.CreateStepProgress(stepIndex);
 
-                    if (newDocumentPath == "original")
-                    {
-                        newDocumentPath = await _documentService.SaveAsProcessedAsync(SelectedDocument.FilePath, Array.Empty<BibliographyItemResult>(), "links");
-                    }
+                    linksPath = await _documentService.SaveAsProcessedAsync(
+                        SelectedDocument.FilePath, Array.Empty<BibliographyItemResult>(), "links");
 
-                    linkResult = await _formatService.CheckLinksAsync(newDocumentPath, linkProgress, _cancellationTokenSource.Token);
+                    linkResult = await _formatService.CheckLinksAsync(
+                        linksPath, linkProgress, _cancellationTokenSource.Token);
+
 
                     progressService.CompleteStep(stepIndex);
                     ++stepIndex;
@@ -211,8 +213,12 @@ namespace EditorApp.source
                     int badCount = linkResult.Count(result => !result.isAlive);
                     _dialogService.ShowMessage($"Проверка завершена. Нерабочих ссылок: {badCount}. Они выделены красным в документе.", "Оповещение", MessageBoxButton.OK);
                 }
-                await _documentService.OpenAsProcessed(newDocumentPath);
-                    
+                if (linksPath != null)
+                    await _documentService.OpenAsProcessed(linksPath);
+
+                if (bibliographyPath != null)
+                    await _documentService.OpenAsProcessed(bibliographyPath);
+
                 progressService.Finish();
             }
             catch (OperationCanceledException)

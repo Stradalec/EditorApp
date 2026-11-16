@@ -31,34 +31,29 @@ namespace EditorApp.services.document
 
         public async Task<string> SaveAsProcessedAsync(string originalPath, IReadOnlyList<BibliographyItemResult> bibliography, string flag, string suffix = "_Обработано")
         {
-            if (!File.Exists(originalPath)) 
-            {
+            if (!File.Exists(originalPath))
                 throw new FileNotFoundException("Файл не найден", originalPath);
-            }
-                
 
-            string directory = Path.GetDirectoryName(originalPath)!;
-            string fileNameWithoutExt = Path.GetFileNameWithoutExtension(originalPath);
-            string extension = Path.GetExtension(originalPath);
-            string timestamp = DateTime.Now.ToString("HHmmss");
-            string outputPath = originalPath;
-            if (!originalPath.Contains("_Обработано"))
-            {
-                outputPath = Path.Combine(directory, $"{fileNameWithoutExt}{suffix}_{timestamp}{extension}");
-            }
-
-            if (!string.Equals(originalPath, outputPath, StringComparison.OrdinalIgnoreCase))
-            {
-                await Task.Run(() => File.Copy(originalPath, outputPath, overwrite: true));
-            }
+            string directory = Path.GetDirectoryName(Path.GetFullPath(originalPath))!;
+            string name = Path.GetFileNameWithoutExtension(originalPath);
+            string timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
 
             if (flag == "list")
             {
-                await Task.Run(() => _writerService.AppendBibliographyToDocument(outputPath, bibliography));
-            }
-                
+                string listPath = Path.Combine(
+                    directory, $"{name}_Список литературы_{timestamp}.docx");
 
-            return outputPath;
+                await Task.Run(() =>
+                    _writerService.CreateBibliographyDocument(listPath, bibliography));
+
+                return listPath;
+            }
+
+            string copyPath = Path.Combine(
+                directory, $"{name}{suffix}_{timestamp}{Path.GetExtension(originalPath)}");
+
+            await Task.Run(() => File.Copy(originalPath, copyPath, overwrite: false));
+            return copyPath;
         }
         public Task OpenAsProcessed(string originalPath)
         {

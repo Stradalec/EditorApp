@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using EditorApp.source;
+using DocumentFormat.OpenXml;
 
 namespace EditorApp.services.document
 {
@@ -16,24 +17,28 @@ namespace EditorApp.services.document
         {
             _diffService = diffService;
         }
-        public void AppendBibliographyToDocument(
-            string docxPath,
+        public void CreateBibliographyDocument(
+            string outputPath,
             IReadOnlyList<BibliographyItemResult> bibliography)
         {
-            using var document = WordprocessingDocument.Open(docxPath, true);
-            var mainPart = document.MainDocumentPart!;
-            var body = mainPart.Document.Body!;
-            var sample = GetFirstBibliographyParagraph(document);
-            var finalSection = body.Elements<SectionProperties>().LastOrDefault();
+            using var document = WordprocessingDocument.Create(
+                outputPath, WordprocessingDocumentType.Document);
 
-            body.InsertBefore(new Paragraph(), finalSection);
+            var mainPart = document.AddMainDocumentPart();
+            var body = new Body();
+            mainPart.Document = new DocumentFormat.OpenXml.Wordprocessing.Document(body);
+
+            body.AppendChild(new Paragraph(
+                new Run(
+                    new RunProperties(new Bold()),
+                    new Text("Список литературы"))));
+
+            var sample = new Paragraph();
 
             foreach (var item in bibliography)
             {
-                var paragraph = sample != null
-                    ? _diffService.CreateDiffParagraph(
-                        item.OutputText, item.OriginalText, sample)
-                    : new Paragraph(new Run(new Text(item.OutputText)));
+                var paragraph = _diffService.CreateDiffParagraph(
+                    item.OutputText, item.OriginalText, sample);
 
                 if (item.HighlightAmber)
                 {
@@ -44,12 +49,11 @@ namespace EditorApp.services.document
                     }
                 }
 
-                body.InsertBefore(paragraph, finalSection);
+                body.AppendChild(paragraph);
             }
 
             mainPart.Document.Save();
         }
-
         private Paragraph GetFirstBibliographyParagraph(WordprocessingDocument inputDocument)
         {
             var body = inputDocument.MainDocumentPart.Document.Body;

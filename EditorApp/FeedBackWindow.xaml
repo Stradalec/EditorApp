@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Ошибка форматирования"
         Width="620"
-        Height="620"
+        Height="680"
         MinWidth="420"
         MinHeight="360"
         WindowStartupLocation="CenterOwner"
@@ -34,6 +34,15 @@
           <Style TargetType="{x:Type Label}" BasedOn="{StaticResource FormLabel}"/>
           <Style TargetType="{x:Type TextBox}" BasedOn="{StaticResource FormTextBox}"/>
         </StackPanel.Resources>
+        <Label Content="ГОСТ"
+       Target="{Binding ElementName=FeedbackTemplateBox}"/>
+        <ComboBox x:Name="FeedbackTemplateBox"
+          DisplayMemberPath="Title"
+          SelectedValuePath="Id"
+          MinHeight="36"
+          FontSize="16"
+          Padding="9,6"
+          Margin="0,0,0,10"/>
         <Label Content="Тип источника" Target="{Binding ElementName=SourceTypeBox}"/>
         <ComboBox x:Name="SourceTypeBox"
           SelectedValuePath="Tag"

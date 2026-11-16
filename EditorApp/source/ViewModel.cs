@@ -251,7 +251,7 @@ namespace EditorApp.source
         [RelayCommand]
         private void OpenFeedback()
         {
-            var window = new FeedbackWindow(_httpClient, SelectedTemplate?.Id ?? "default") {
+            var window = new FeedbackWindow(_httpClient, Templates, SelectedTemplate?.Id ?? "default") {
                 Owner = Application.Current.MainWindow
             };
 

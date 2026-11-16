@@ -5,23 +5,35 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Windows;
 using EditorApp.services;
+using System.Collections.Generic;
+using EditorApp.source;
 namespace EditorApp
 {
     public partial class FeedbackWindow : Window
     {
         private readonly HttpClient _apiClient;
         private bool _isSending;
-        private readonly string _templateId;
-        public FeedbackWindow(HttpClient apiClient, string templateId)
+        public FeedbackWindow(
+            HttpClient apiClient,
+            IEnumerable<TemplateItem> templates,
+            string selectedTemplateId)
         {
             InitializeComponent();
             _apiClient = apiClient;
-            _templateId = templateId;
-            Loaded += (_, _) => SourceTypeBox.Focus();
+
+            FeedbackTemplateBox.ItemsSource = templates;
+            FeedbackTemplateBox.SelectedValue = selectedTemplateId;
+            Loaded += (_, _) => FeedbackTemplateBox.Focus();
         }
 
         private async void Send_Click(object sender, RoutedEventArgs e)
         {
+            if (FeedbackTemplateBox.SelectedValue is not string templateId)
+            {
+                StatusText.Text = "Выберите ГОСТ.";
+                FeedbackTemplateBox.Focus();
+                return;
+            }
             string sourceType = SourceTypeBox.SelectedValue as string ?? string.Empty;
             string originalText = OriginalTextBox.Text;
             string modelOutput = ModelOutputBox.Text;
@@ -37,7 +49,7 @@ namespace EditorApp
             }
 
             var feedback = new {
-                templateId = _templateId,
+                templateId,
                 source_type = sourceType,
                 language = FormatService.DetectLanguage(originalText),
                 original_text = originalText,

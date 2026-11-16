@@ -58,7 +58,7 @@ namespace EditorApp.services
             TemplateItem selectedTemplate,
             CancellationToken cancellationToken)
         {
-            var fallback = new BibliographyItemResult(item, item, HighlightAmber: true);
+            var fallback = new BibliographyItemResult(item, item, BibliographyItemStatus.Failed);
 
             try
             {
@@ -77,20 +77,28 @@ namespace EditorApp.services
                 var data = await response.Content.ReadFromJsonAsync<ListResponse>(
                     cancellationToken: cancellationToken);
 
-                if (data == null || string.IsNullOrWhiteSpace(data.result))
+                if (data == null)
                     return fallback;
 
                 const string sectionMarker = "[Элемент: sectPr]";
-                string output = data.result.Trim();
+                string output = data.result?.Trim() ?? string.Empty;
 
                 if (output.EndsWith(sectionMarker, StringComparison.OrdinalIgnoreCase))
                     output = output.Substring(0, output.Length - sectionMarker.Length);
 
                 output = RemoveExtraSpaces(output);
 
+                if (data.missing_data)
+                {
+                    return new BibliographyItemResult(
+                        item,
+                        string.IsNullOrWhiteSpace(output) ? item : output,
+                        BibliographyItemStatus.MissingData);
+                }
+
                 return string.IsNullOrWhiteSpace(output)
                     ? fallback
-                    : new BibliographyItemResult(item, output, data.missing_data);
+                    : new BibliographyItemResult(item, output, BibliographyItemStatus.Formatted);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

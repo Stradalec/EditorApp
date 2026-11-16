@@ -40,12 +40,18 @@ namespace EditorApp.services.document
                 var paragraph = _diffService.CreateDiffParagraph(
                     item.OutputText, item.OriginalText, sample);
 
-                if (item.HighlightAmber)
+                string? color = item.Status switch {
+                    BibliographyItemStatus.Failed => "B45309",
+                    BibliographyItemStatus.MissingData => "7E22CE",
+                    _ => null
+                };
+
+                if (color != null)
                 {
                     foreach (var run in paragraph.Descendants<Run>())
                     {
                         run.RunProperties ??= new RunProperties();
-                        run.RunProperties.Color = new Color { Val = "B45309" };
+                        run.RunProperties.Color = new Color { Val = color };
                     }
                 }
 

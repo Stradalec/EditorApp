@@ -6,8 +6,15 @@ using System.Threading.Tasks;
 
 namespace EditorApp.source
 {
+    public enum BibliographyItemStatus
+    {
+        Formatted,
+        Failed,
+        MissingData
+    }
+
     public sealed record BibliographyItemResult(
-            string OriginalText,
-            string OutputText,
-            bool HighlightAmber);
+        string OriginalText,
+        string OutputText,
+        BibliographyItemStatus Status);
 }

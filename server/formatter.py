@@ -8,7 +8,8 @@ from threading import Semaphore
 import re
 import requests
 from threading import Lock
-
+import math
+from collections import Counter
 
 logger = logging.getLogger(__name__)
 
@@ -262,7 +263,8 @@ def load_feedback_examples(
     template_id: str,
     source_type: str,
     language: str,
-    user_id: int
+    user_id: int,
+    source_text: str
 ) -> str:
     if template_id not in ("default", "test", "strict"):
         raise FormatterConfigurationError("Неизвестный шаблон")
@@ -321,19 +323,30 @@ def load_feedback_examples(
     if not examples:
         return ""
 
-    examples = examples[-FEEDBACK_LIMIT:]
+    similar_examples = find_similar_feedback(
+        source_text=source_text,
+        examples=examples,
+        limit=FEEDBACK_LIMIT
+    )
+
+    if not similar_examples:
+        return ""
 
     lines = [
         "ПЕРСОНАЛЬНЫЕ ПРИМЕРЫ ОФОРМЛЕНИЯ",
-        "Это исправления данного редактора.",
-        "Используй их как примеры оформления, "
-        "но не переноси из них фактические сведения "
-        "в другие записи.",
-        "Они не отменяют общие запреты и правила.",
+        "Ниже приведены исправления данного редактора.",
+        "Примеры выбраны по сходству с текущей записью.",
+        "Они показывают предпочтительное оформление,",
+        "но не разрешают придумывать или изменять факты.",
+        "Не копируй авторов, заглавия, годы и издательства",
+        "из примеров в текущую запись.",
         "",
     ]
 
-    for number, (original, expected) in enumerate(examples, 1):
+    for number, (original, expected, score) in enumerate(
+        similar_examples,
+        1
+    ):
         lines.extend([
             f"ПРИМЕР {number}",
             "Вход:",
@@ -344,6 +357,96 @@ def load_feedback_examples(
         ])
 
     return "\n".join(lines)
+
+def find_similar_feedback(
+    source_text: str,
+    examples: list[tuple[str, str]],
+    limit: int = 3
+) -> list[tuple[str, str, float]]:
+
+    if not examples:
+        return []
+
+    def tokenize(text: str) -> list[str]:
+        return re.findall(
+            r"[^\W_]+",
+            text.casefold(),
+            flags=re.UNICODE
+        )
+
+    documents = [
+        Counter(tokenize(original))
+        for original, _ in examples
+    ]
+
+    query = Counter(tokenize(source_text))
+
+    if not query:
+        return []
+
+    document_frequency = Counter()
+
+    for document in documents:
+        document_frequency.update(document.keys())
+
+    total = len(documents)
+
+    def vectorize(tokens: Counter) -> dict[str, float]:
+        return {
+            word: count * (
+                math.log(
+                    (total + 1) /
+                    (document_frequency.get(word, 0) + 1)
+                ) + 1
+            )
+            for word, count in tokens.items()
+        }
+
+    query_vector = vectorize(query)
+    query_norm = math.sqrt(
+        sum(value ** 2 for value in query_vector.values())
+    )
+
+    if not query_norm:
+        return []
+
+    scored = []
+
+    for (original, expected), document in zip(
+        examples,
+        documents
+    ):
+        document_vector = vectorize(document)
+
+        dot_product = sum(
+            query_vector.get(word, 0) * weight
+            for word, weight in document_vector.items()
+        )
+
+        document_norm = math.sqrt(
+            sum(value ** 2 for value in document_vector.values())
+        )
+
+        if not document_norm:
+            continue
+
+        similarity = dot_product / (
+            query_norm * document_norm
+        )
+
+        if similarity >= 0.10:
+            scored.append((
+                original,
+                expected,
+                similarity
+            ))
+
+    scored.sort(
+        key=lambda item: item[2],
+        reverse=True
+    )
+
+    return scored[:limit]
 def format_source(
     source_text: str,
     language: str,
@@ -351,7 +454,7 @@ def format_source(
     template_id: str,
     request_id: str,
     user_id: int
-) -> str:
+) -> tuple[str, bool]:
 
     system_prompt_used = load_formatting_prompt(
         language,
@@ -362,7 +465,8 @@ def format_source(
         template_id=template_id,
         source_type=source_type,
         language=language,
-        user_id=user_id
+        user_id=user_id,
+        source_text=source_text
     )
 
     if feedback_prompt:
@@ -380,7 +484,29 @@ def format_source(
 
     if not FORMATTER_GATE.acquire(timeout=60):
         raise FormatterBusy("Очередь форматирования переполнена")
+    system_prompt_used += """
 
+    ФОРМАТ ОТВЕТА — ОБЯЗАТЕЛЬНО JSON.
+
+    Верни JSON-объект с двумя полями:
+    - result: строка с отформатированной записью;
+    - missing_data: boolean.
+
+    missing_data = false:
+    если сведений достаточно для оформления записи,
+    включая случай, когда вход уже оформлен правильно.
+
+    missing_data = true:
+    если отсутствуют сведения, необходимые для
+    оформления выбранного типа источника.
+
+    Не считай отсутствие необязательных элементов ошибкой.
+    Не придумывай недостающие сведения.
+    При missing_data = true сохрани в result лучший доступный
+    вариант записи, используя все известные сведения.
+
+    Не возвращай пояснения, Markdown или дополнительные поля.
+    """
     try:
         wrapped_text = f"LANG={language}\n{source_text}"
 
@@ -398,6 +524,22 @@ def format_source(
                 }
             ],
             "stream": False,
+            "format": {
+                "type": "object",
+                "properties": {
+                    "result": {
+                        "type": "string"
+                    },
+                    "missing_data": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "result",
+                    "missing_data"
+                ],
+                "additionalProperties": False
+            },
             "options": {
                 "temperature": 0
             }
@@ -462,26 +604,47 @@ def format_source(
             raise FormattingFailed(
                 "Модель форматирования вернула пустой ответ"
             )
-        if language == "RU":
+
+        try:
+            parsed = json.loads(content)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise FormattingFailed(
+                "Модель вернула некорректный JSON"
+            ) from exc
+
+        formatted_text = parsed.get("result")
+        missing_data = parsed.get("missing_data")
+
+        if not isinstance(formatted_text, str):
+            raise FormattingFailed(
+                "Некорректное поле result"
+            )
+
+        if not isinstance(missing_data, bool):
+            raise FormattingFailed(
+                "Некорректное поле missing_data"
+            )
+        if language == "RU" and formatted_text:
             corrected = restore_surnames_by_initials(
                 source_text,
-                content
+                formatted_text
             )
-            logger.warning(
-                "[%s] SURNAME_CHECK changed=%s source=%r output=%r",
-                request_id,
-                corrected != content,
-                source_text,
-                corrected
-            )
-            if corrected != content:
+
+            if corrected != formatted_text:
                 logger.warning(
                     "[%s] Исправлены фамилии по исходным инициалам",
                     request_id
                 )
 
-            content = corrected
-        return content
+            formatted_text = corrected
+
+        logger.info(
+            "[%s] FORMAT_RESULT missing_data=%s",
+            request_id,
+            missing_data
+        )
+
+        return formatted_text, missing_data
 
     finally:
         FORMATTER_GATE.release()

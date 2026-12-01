@@ -12,6 +12,7 @@ import base64
 import hmac
 from waitress import serve
 from formatter import save_feedback
+import os
 
 from classifier import (
     classify_source,
@@ -339,25 +340,26 @@ def format_text():
 
         if source_type == "undefined":
             return jsonify({
-                "error": "Тип источника не определён",
-                "source_type": source_type,
-                "request_id": g.request_id
-            }), 422
+                "result": source_text,
+                "source_type": "undefined",
+                "missing_data": True
+            }), 200
 
 
-        formatted_text = format_source(
-            source_text,
-            language,
-            source_type,
-            template_id,
-            g.request_id,
+        formatted_text, missing_data = format_source(
+            source_text=source_text,
+            language=language,
+            source_type=source_type,
+            template_id=template_id,
+            request_id=g.request_id,
             user_id=g.user_id
         )
 
         return jsonify({
             "result": formatted_text,
-            "source_type": source_type
-        })
+            "source_type": source_type,
+            "missing_data": missing_data
+        }), 200
 
     except ClassifierBusy:
         return jsonify({

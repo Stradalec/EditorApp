@@ -12,7 +12,7 @@ def generate_invite_code() -> str:
 
 def main():
     config = configparser.ConfigParser()
-    with open("config.ini", "r", encoding="utf-8") as f:
+    with open("configOllama.ini", "r", encoding="utf-8") as f:
         config.read_file(f)
 
     engine = create_engine(config["server"]["database_api"])
@@ -27,9 +27,12 @@ def main():
     try:
         with db.begin():
             db.execute(text("""
-                insert into invites (code_hash, expires_at)
-                values (:code_hash, now() + interval :interval)
-            """), {"code_hash": code_hash, "interval": expires_interval})
+                INSERT INTO invites (code_hash, expires_at)
+                VALUES (:code_hash, NOW() + CAST(:interval AS INTERVAL))
+            """), {
+                "code_hash": code_hash,
+                "interval": expires_interval
+            })
 
         print("Создано приглашение:.")
         print("Код приглашения:")

@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 
 config = configparser.ConfigParser()
-config.read(BASE_DIR / "configOllama.ini", encoding="utf-8")
+config.read(BASE_DIR / "config/configOllama.ini", encoding="utf-8")
 
 MODEL_API = config["server"]["model_api"]
 

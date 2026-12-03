@@ -29,7 +29,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 config = configparser.ConfigParser()
-with open('configOllama.ini', 'r', encoding='utf-8') as config_file:
+with open('config/configOllama.ini', 'r', encoding='utf-8') as config_file:
     config.read_file(config_file)
 
 DATABASE_URL = config['server']['database_api']

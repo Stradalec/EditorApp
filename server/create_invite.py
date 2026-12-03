@@ -12,7 +12,7 @@ def generate_invite_code() -> str:
 
 def main():
     config = configparser.ConfigParser()
-    with open("configOllama.ini", "r", encoding="utf-8") as f:
+    with open("config/configOllama.ini", "r", encoding="utf-8") as f:
         config.read_file(f)
 
     engine = create_engine(config["server"]["database_api"])

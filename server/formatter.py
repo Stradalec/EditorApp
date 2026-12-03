@@ -132,6 +132,7 @@ SURNAME_FIRST = re.compile(
     rf"^\s*(?P<surname>{NAME}),\s*{INITIALS}(?!\w)"
 )
 
+
 def restore_surnames_by_initials(
     source_text: str,
     formatted_text: str
@@ -189,6 +190,7 @@ def restore_surnames_by_initials(
     )
 
     return formatted_text
+
 
 def save_feedback(
     template_id: str,
@@ -255,6 +257,8 @@ def save_feedback(
             encoding="utf-8"
         ) as file:
             file.write(entry)
+
+
 FEEDBACK_LIMIT = 3
 FEEDBACK_SEPARATOR = "========================================"
 
@@ -358,6 +362,7 @@ def load_feedback_examples(
 
     return "\n".join(lines)
 
+
 def find_similar_feedback(
     source_text: str,
     examples: list[tuple[str, str]],
@@ -447,6 +452,8 @@ def find_similar_feedback(
     )
 
     return scored[:limit]
+
+
 def format_source(
     source_text: str,
     language: str,
@@ -513,16 +520,8 @@ def format_source(
         payload = {
             "model": FORMATTER_MODEL,
             "think": False,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": system_prompt_used
-                },
-                {
-                    "role": "user",
-                    "content": wrapped_text
-                }
-            ],
+            "system": system_prompt_used,
+            "prompt": wrapped_text,
             "stream": False,
             "format": {
                 "type": "object",
@@ -597,8 +596,7 @@ def format_source(
             (result.get("load_duration") or 0) / 1_000_000
         )
 
-        message = result.get("message") or {}
-        content = (message.get("content") or "").strip()
+        content = (result.get("response") or "").strip()
 
         if not content:
             raise FormattingFailed(

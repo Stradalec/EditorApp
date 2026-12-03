@@ -62,6 +62,7 @@ CLASSIFIER_SCHEMA = {
     "additionalProperties": False
 }
 
+
 def classify_source(
     source_text: str,
     language: str,
@@ -83,25 +84,16 @@ def classify_source(
         payload = {
             "model": CLASSIFIER_MODEL,
             "think": False,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": prompt
-                },
-                {
-                    "role": "user",
-                    "content": source_text
-                },
-            ],
+            "system": prompt,
+            "prompt": source_text,
             "format": CLASSIFIER_SCHEMA,
             "stream": False,
             "options": {
                 "temperature": 0,
                 "num_ctx": 4096,
                 "num_predict": 64
-            },
+            }
         }
-
         t0 = time.perf_counter()
 
         response = requests.post(
@@ -113,9 +105,7 @@ def classify_source(
         response.raise_for_status()
 
         raw = (
-            (
-                response.json().get("message") or {}
-            ).get("content") or ""
+            response.json().get("response") or ""
         ).strip()
 
         try:
@@ -147,7 +137,8 @@ def classify_source(
 
     finally:
         CLASSIFIER_GATE.release()
-        
+
+
 class ClassificationFailed(Exception):
     pass
 

@@ -6,13 +6,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN python -m pip install --no-cache-dir -r requirements.txt
+COPY server/requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . ./
+COPY server/ ./
 
 RUN groupadd --system editorapp \
-    && useradd --system --gid editorapp --home-dir /app editorapp \
+    && useradd --system --gid editorapp editorapp \
     && chown -R editorapp:editorapp /app
 USER editorapp
 

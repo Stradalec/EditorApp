@@ -62,6 +62,68 @@ def add_request_id_header(response):
     response.headers["X-Request-ID"] = g.request_id
     return response
 
+@app.after_request
+def collect_usage_stats(response):
+
+    if request.path != "/format" or request.method != "POST":
+        return response
+
+    if response.status_code != 200:
+        return response
+
+    user_id = getattr(g, "user_id", None)
+
+    if user_id is None:
+        return response
+
+    is_undefined = getattr(g, "source_type", None) == "undefined"
+
+    try:
+        db = SessionLocal()
+
+        try:
+            with db.begin():
+                db.execute(text("""
+                    INSERT INTO public.daily_usage (
+                        usage_date,
+                        user_id,
+                        requests_count,
+                        formatted_count,
+                        undefined_count
+                    )
+                    VALUES (
+                        (NOW() AT TIME ZONE 'UTC')::date,
+                        :user_id,
+                        1,
+                        :formatted,
+                        :undefined
+                    )
+                    ON CONFLICT (usage_date, user_id)
+                    DO UPDATE SET
+                        requests_count =
+                            daily_usage.requests_count + 1,
+                        formatted_count =
+                            daily_usage.formatted_count
+                            + EXCLUDED.formatted_count,
+                        undefined_count =
+                            daily_usage.undefined_count
+                            + EXCLUDED.undefined_count
+                """), {
+                    "user_id": user_id,
+                    "formatted": 0 if is_undefined else 1,
+                    "undefined": 1 if is_undefined else 0
+                })
+        finally:
+            db.close()
+
+    except Exception:
+        logger.exception(
+            "[%s] Ошибка записи статистики",
+            g.request_id
+        )
+
+    return response
+
 def generate_key():
     key = secrets.token_urlsafe(32)
     return key
@@ -216,7 +278,49 @@ def create_admin_invite():
 
     finally:
         db.close()
-    
+
+@app.route("/admin/stats", methods=["GET"])
+@require_api_key
+@require_admin
+def get_admin_stats():
+
+    db = SessionLocal()
+
+    try:
+        row = db.execute(text("""
+            SELECT
+                (NOW() AT TIME ZONE 'UTC')::date AS date,
+                COUNT(*) AS users,
+                COALESCE(SUM(requests_count), 0) AS requests,
+                COALESCE(SUM(formatted_count), 0) AS formatted,
+                COALESCE(SUM(undefined_count), 0) AS undefined
+            FROM public.daily_usage
+            WHERE usage_date =
+                (NOW() AT TIME ZONE 'UTC')::date
+        """)).mappings().one()
+
+        return jsonify({
+            "date": row["date"].isoformat(),
+            "users": row["users"],
+            "requests": row["requests"],
+            "formatted": row["formatted"],
+            "undefined": row["undefined"]
+        }), 200
+
+    except Exception:
+        logger.exception(
+            "[%s] ADMIN_STATS_FAILED",
+            g.request_id
+        )
+
+        return jsonify({
+            "error": "Не удалось получить статистику",
+            "request_id": g.request_id
+        }), 500
+
+    finally:
+        db.close()
+        
 @app.route("/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
@@ -322,8 +426,7 @@ def format_text():
                 "request_id": g.request_id
             }), 400
 
-        # Проверка исходной записи
-
+        
         source_text = data.get("text")
 
         if not isinstance(source_text, str):
@@ -350,7 +453,7 @@ def format_text():
                 "request_id": g.request_id
             }), 413
 
-        # Проверка языка
+        
 
         language = data.get("language")
 
@@ -368,7 +471,7 @@ def format_text():
                 "request_id": g.request_id
             }), 400
 
-        # Проверка выбранного шаблона
+       
 
         template_id = data.get(
             "templateId",
@@ -401,7 +504,7 @@ def format_text():
             language,
             g.request_id
         )
-
+        g.source_type = source_type
         logger.info(
             "[%s] classified_type=%s",
             g.request_id,

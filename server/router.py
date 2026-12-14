@@ -123,7 +123,7 @@ def require_api_key(f):
                 return jsonify({"error": "Неверный или отсутствующий API ключ", "request_id": g.request_id}), 401
             g.api_key_hash = matched
             user = db.execute(text("""
-                SELECT u.id, u.user_name
+                SELECT u.id, u.user_name, u.role
                 FROM users u
                 JOIN api_keys k ON k.user_id = u.id
                 WHERE k.key_hash = :key_hash
@@ -139,6 +139,7 @@ def require_api_key(f):
 
             g.user_id = user["id"]
             g.user_name = user["user_name"]
+            g.user_role = user["role"]
             return f(*args, **kwargs)
         except Exception:
             logger.exception(f"[{g.request_id}] ошибка проверки API ключа")
@@ -146,6 +147,75 @@ def require_api_key(f):
         finally:
             db.close()
     return decorated
+    
+def require_admin(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+
+        if getattr(g, "user_role", None) != "admin":
+            logger.warning(
+                "[%s] ADMIN_ACCESS_DENIED user_id=%s",
+                g.request_id,
+                getattr(g, "user_id", None)
+            )
+
+            return jsonify({
+                "error": "Недостаточно прав",
+                "request_id": g.request_id
+            }), 403
+
+        return f(*args, **kwargs)
+
+    return decorated
+
+@app.route("/admin/invites", methods=["POST"])
+@require_api_key
+@require_admin
+def create_admin_invite():
+
+    invite_code = secrets.token_urlsafe(24)
+
+    invite_hash = sha256_hex(invite_code)
+
+    db = SessionLocal()
+
+    try:
+        with db.begin():
+            db.execute(text("""
+                INSERT INTO invites (code_hash, expires_at)
+                VALUES (
+                    :code_hash,
+                    NOW() + INTERVAL '7 days'
+                )
+            """), {
+                "code_hash": invite_hash
+            })
+
+        logger.info(
+            "[%s] ADMIN_INVITE_CREATED admin_id=%s",
+            g.request_id,
+            g.user_id
+        )
+
+        return jsonify({
+            "invite_code": invite_code,
+            "expires_in_days": 7,
+            "request_id": g.request_id
+        }), 201
+
+    except Exception:
+        logger.exception(
+            "[%s] ADMIN_INVITE_CREATION_FAILED",
+            g.request_id
+        )
+
+        return jsonify({
+            "error": "Не удалось создать приглашение",
+            "request_id": g.request_id
+        }), 500
+
+    finally:
+        db.close()
     
 @app.route("/register", methods=["POST"])
 def register():

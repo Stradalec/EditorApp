@@ -75,7 +75,7 @@ def load_formatting_prompt(
             "Unsupported source type"
         )
 
-    if template_id not in ("default", "test", "strict"):
+    if template_id not in ("default", "test", "strict", "gost_7_0_11_2011"):
         raise FormatterConfigurationError(
             "Unsupported template"
         )
@@ -202,7 +202,7 @@ def save_feedback(
     expected_output: str
 ) -> None:
 
-    if template_id not in ("default", "test", "strict"):
+    if template_id not in ("default", "test", "strict", "gost_7_0_11_2011"):
         raise FormatterConfigurationError("Неизвестный шаблон")
 
     if source_type not in FORMATTER_TYPES:
@@ -270,7 +270,7 @@ def load_feedback_examples(
     user_id: int,
     source_text: str
 ) -> str:
-    if template_id not in ("default", "test", "strict"):
+    if template_id not in ("default", "test", "strict", "gost_7_0_11_2011"):
         raise FormatterConfigurationError("Неизвестный шаблон")
 
     if source_type not in FORMATTER_TYPES:

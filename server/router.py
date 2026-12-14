@@ -50,7 +50,7 @@ hash_alg = "sha256"
 hash_iterations = 600000
 hash_dklen = 32
 salt_length = 16
-AVAILABLE_TEMPLATES = ("strict","default")
+AVAILABLE_TEMPLATES = ("strict", "default", "gost_7_0_11_2011")
 default_template = "strict"
 
 @app.before_request
@@ -549,7 +549,7 @@ def receive_feedback():
     source_type = data["source_type"]
     language = data["language"]
 
-    if template_id not in ("default", "test", "strict"):
+    if template_id not in ("default", "test", "strict", "gost_7_0_11_2011"):
         return jsonify({
             "error": "Неизвестный шаблон"
         }), 400

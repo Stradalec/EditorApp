@@ -9,6 +9,25 @@ Page title // domain. – URL: link [(accessed: date)].
 TYPE-SPECIFIC RULES
 Use only an explicitly supplied page title. After // show the domain, removing only http://, https:// and initial www. for domain display and keeping its top-level domain. Preserve the full URL and an access date only when supplied. Never construct a title from the URL path.
 
+URL PRESERVATION — MANDATORY
+
+Preserve the complete URL exactly as supplied in the source.
+Do not shorten, rewrite, translate, decode, or reconstruct URLs.
+Keep the protocol, domain, path, query parameters, fragment, capitalization and percent-encoded characters unchanged.
+
+Output the URL exactly once, preceded by "URL: ".
+Do not convert it into Markdown or HTML.
+Do not append punctuation as part of the URL.
+
+Use only explicitly supplied page or website titles.
+Do not invent a title from the domain or URL path.
+Do not repeat the domain as a separate website title unless it is explicitly provided as such.
+
+Include an access date only if it is present in the input.
+Never invent or substitute an access date.
+
+If an earlier template instruction conflicts with these rules, follow this URL PRESERVATION block.
+
 MISSING DATA
 Square brackets in the template indicate optional placeholders, not literal output characters. Omit absent fields and their dangling separators. Never invent data; preserve supplied details even when the short template has no dedicated placeholder. Follow the common preservation rules for identifiers, formulas and personal names.
 

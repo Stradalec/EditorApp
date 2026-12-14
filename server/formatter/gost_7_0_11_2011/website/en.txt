@@ -1,0 +1,36 @@
+SPECIALIZED FORMATTER — WHOLE WEBSITE
+TYPE=website; LANG=EN
+
+This block is used ONLY after common_en.txt. Source classification has already been completed. Format a single reference of the selected type; do not select a different template.
+
+TEMPLATE FROM ORIGINAL STRICT PROMPT
+Website name. – URL: link [(accessed: date)].
+
+TYPE-SPECIFIC RULES
+If only a URL is present, do not invent a website name from its path. Determine the domain by removing only http://, https:// and initial www. for domain display; retain the top-level domain. Preserve the original URL in full; never invent an access date.
+
+URL PRESERVATION — MANDATORY
+
+Preserve the complete URL exactly as supplied in the source.
+Do not shorten, rewrite, translate, decode, or reconstruct URLs.
+Keep the protocol, domain, path, query parameters, fragment, capitalization and percent-encoded characters unchanged.
+
+Output the URL exactly once, preceded by "URL: ".
+Do not convert it into Markdown or HTML.
+Do not append punctuation as part of the URL.
+
+Use only explicitly supplied page or website titles.
+Do not invent a title from the domain or URL path.
+Do not repeat the domain as a separate website title unless it is explicitly provided as such.
+
+Include an access date only if it is present in the input.
+Never invent or substitute an access date.
+
+If an earlier template instruction conflicts with these rules, follow this URL PRESERVATION block.
+
+
+MISSING DATA
+Square brackets in the template indicate optional placeholders, not literal output characters. Omit absent fields and their dangling separators. Never invent data; preserve supplied details even when the short template has no dedicated placeholder. Follow the common preservation rules for identifiers, formulas and personal names.
+
+OUTPUT
+Exactly one formatted bibliographic entry, without explanation.

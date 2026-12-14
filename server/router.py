@@ -50,7 +50,7 @@ hash_alg = "sha256"
 hash_iterations = 600000
 hash_dklen = 32
 salt_length = 16
-AVAILABLE_TEMPLATES = ("strict","default")
+AVAILABLE_TEMPLATES = ("strict", "default", "gost_7_0_11_2011")
 default_template = "strict"
 
 @app.before_request
@@ -60,6 +60,68 @@ def add_request_id():
 @app.after_request
 def add_request_id_header(response):
     response.headers["X-Request-ID"] = g.request_id
+    return response
+
+@app.after_request
+def collect_usage_stats(response):
+
+    if request.path != "/format" or request.method != "POST":
+        return response
+
+    if response.status_code != 200:
+        return response
+
+    user_id = getattr(g, "user_id", None)
+
+    if user_id is None:
+        return response
+
+    is_undefined = getattr(g, "source_type", None) == "undefined"
+
+    try:
+        db = SessionLocal()
+
+        try:
+            with db.begin():
+                db.execute(text("""
+                    INSERT INTO public.daily_usage (
+                        usage_date,
+                        user_id,
+                        requests_count,
+                        formatted_count,
+                        undefined_count
+                    )
+                    VALUES (
+                        (NOW() AT TIME ZONE 'UTC')::date,
+                        :user_id,
+                        1,
+                        :formatted,
+                        :undefined
+                    )
+                    ON CONFLICT (usage_date, user_id)
+                    DO UPDATE SET
+                        requests_count =
+                            daily_usage.requests_count + 1,
+                        formatted_count =
+                            daily_usage.formatted_count
+                            + EXCLUDED.formatted_count,
+                        undefined_count =
+                            daily_usage.undefined_count
+                            + EXCLUDED.undefined_count
+                """), {
+                    "user_id": user_id,
+                    "formatted": 0 if is_undefined else 1,
+                    "undefined": 1 if is_undefined else 0
+                })
+        finally:
+            db.close()
+
+    except Exception:
+        logger.exception(
+            "[%s] Ошибка записи статистики",
+            g.request_id
+        )
+
     return response
 
 def generate_key():
@@ -123,7 +185,7 @@ def require_api_key(f):
                 return jsonify({"error": "Неверный или отсутствующий API ключ", "request_id": g.request_id}), 401
             g.api_key_hash = matched
             user = db.execute(text("""
-                SELECT u.id, u.user_name
+                SELECT u.id, u.user_name, u.role
                 FROM users u
                 JOIN api_keys k ON k.user_id = u.id
                 WHERE k.key_hash = :key_hash
@@ -139,6 +201,7 @@ def require_api_key(f):
 
             g.user_id = user["id"]
             g.user_name = user["user_name"]
+            g.user_role = user["role"]
             return f(*args, **kwargs)
         except Exception:
             logger.exception(f"[{g.request_id}] ошибка проверки API ключа")
@@ -147,6 +210,117 @@ def require_api_key(f):
             db.close()
     return decorated
     
+def require_admin(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+
+        if getattr(g, "user_role", None) != "admin":
+            logger.warning(
+                "[%s] ADMIN_ACCESS_DENIED user_id=%s",
+                g.request_id,
+                getattr(g, "user_id", None)
+            )
+
+            return jsonify({
+                "error": "Недостаточно прав",
+                "request_id": g.request_id
+            }), 403
+
+        return f(*args, **kwargs)
+
+    return decorated
+
+@app.route("/admin/invites", methods=["POST"])
+@require_api_key
+@require_admin
+def create_admin_invite():
+
+    invite_code = secrets.token_urlsafe(24)
+
+    invite_hash = sha256_hex(invite_code)
+
+    db = SessionLocal()
+
+    try:
+        with db.begin():
+            db.execute(text("""
+                INSERT INTO invites (code_hash, expires_at)
+                VALUES (
+                    :code_hash,
+                    NOW() + INTERVAL '7 days'
+                )
+            """), {
+                "code_hash": invite_hash
+            })
+
+        logger.info(
+            "[%s] ADMIN_INVITE_CREATED admin_id=%s",
+            g.request_id,
+            g.user_id
+        )
+
+        return jsonify({
+            "invite_code": invite_code,
+            "expires_in_days": 7,
+            "request_id": g.request_id
+        }), 201
+
+    except Exception:
+        logger.exception(
+            "[%s] ADMIN_INVITE_CREATION_FAILED",
+            g.request_id
+        )
+
+        return jsonify({
+            "error": "Не удалось создать приглашение",
+            "request_id": g.request_id
+        }), 500
+
+    finally:
+        db.close()
+
+@app.route("/admin/stats", methods=["GET"])
+@require_api_key
+@require_admin
+def get_admin_stats():
+
+    db = SessionLocal()
+
+    try:
+        row = db.execute(text("""
+            SELECT
+                (NOW() AT TIME ZONE 'UTC')::date AS date,
+                COUNT(*) AS users,
+                COALESCE(SUM(requests_count), 0) AS requests,
+                COALESCE(SUM(formatted_count), 0) AS formatted,
+                COALESCE(SUM(undefined_count), 0) AS undefined
+            FROM public.daily_usage
+            WHERE usage_date =
+                (NOW() AT TIME ZONE 'UTC')::date
+        """)).mappings().one()
+
+        return jsonify({
+            "date": row["date"].isoformat(),
+            "users": row["users"],
+            "requests": row["requests"],
+            "formatted": row["formatted"],
+            "undefined": row["undefined"]
+        }), 200
+
+    except Exception:
+        logger.exception(
+            "[%s] ADMIN_STATS_FAILED",
+            g.request_id
+        )
+
+        return jsonify({
+            "error": "Не удалось получить статистику",
+            "request_id": g.request_id
+        }), 500
+
+    finally:
+        db.close()
+        
 @app.route("/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
@@ -252,8 +426,7 @@ def format_text():
                 "request_id": g.request_id
             }), 400
 
-        # Проверка исходной записи
-
+        
         source_text = data.get("text")
 
         if not isinstance(source_text, str):
@@ -280,7 +453,7 @@ def format_text():
                 "request_id": g.request_id
             }), 413
 
-        # Проверка языка
+        
 
         language = data.get("language")
 
@@ -298,7 +471,7 @@ def format_text():
                 "request_id": g.request_id
             }), 400
 
-        # Проверка выбранного шаблона
+       
 
         template_id = data.get(
             "templateId",
@@ -331,7 +504,7 @@ def format_text():
             language,
             g.request_id
         )
-
+        g.source_type = source_type
         logger.info(
             "[%s] classified_type=%s",
             g.request_id,
@@ -479,7 +652,7 @@ def receive_feedback():
     source_type = data["source_type"]
     language = data["language"]
 
-    if template_id not in ("default", "test", "strict"):
+    if template_id not in ("default", "test", "strict", "gost_7_0_11_2011"):
         return jsonify({
             "error": "Неизвестный шаблон"
         }), 400

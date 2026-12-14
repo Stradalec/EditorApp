@@ -175,7 +175,27 @@ namespace EditorApp.source
                         stepProgress,
                         _cancellationTokenSource.Token);
 
-                    _cancellationTokenSource.Token.ThrowIfCancellationRequested();
+                    if (_cancellationTokenSource.IsCancellationRequested)
+                    {
+                        if (bibliography.Count == 0)
+                        {
+                            _dialogService.ShowMessage(
+                                "Обработка остановлена до получения первой записи.",
+                                "Форматирование",
+                                MessageBoxButton.OK);
+                            return;
+                        }
+
+                        string partialPath = await _documentService.SaveAsProcessedAsync(SelectedDocument.FilePath, bibliography, "list");
+
+                        _dialogService.ShowMessage(
+                            $"Обработка остановлена. Записей в частичном списке: {bibliography.Count}.",
+                            "Форматирование",
+                            MessageBoxButton.OK);
+
+                        await _documentService.OpenAsProcessed(partialPath);
+                        return;
+                    }
 
                     if (bibliography.Count > 0)
                     {

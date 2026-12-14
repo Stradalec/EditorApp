@@ -42,10 +42,18 @@ namespace EditorApp.services
 
             foreach (string item in items)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                if (cancellationToken.IsCancellationRequested)
+                    break;
 
-                results.Add(await FormatSingleItemAsync(
-                    item, selectedTemplate, cancellationToken));
+                try
+                {
+                    results.Add(await FormatSingleItemAsync(
+                        item, selectedTemplate, cancellationToken));
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
 
                 progress?.Report((results.Count, items.Count));
             }
@@ -233,6 +241,7 @@ namespace EditorApp.services
                     currentInstr += element.InnerText;
                 }
             }
+
             result = new List<(string text, string url, bool isAlive)>(collected.Count);
 
             int total = collected.Count;

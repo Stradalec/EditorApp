@@ -169,7 +169,7 @@ namespace EditorApp.services
         }
         public async Task<List<(string text, string url, bool isAlive)>> CheckLinksAsync(string filePath, IProgress<(int current, int total)>? progress, CancellationToken token)
         {
-            var collected = new List<(string text, string url, OpenXmlElement element)>();
+            var collected = new List<(string text,string url,OpenXmlElement? element, List<Run>? plainRuns)>();
             var result = new List<(string text, string url, bool isAlive)>();
             WordprocessingDocument document = WordprocessingDocument.Open(filePath, true);
             var mainDocumentPart = document.MainDocumentPart;
@@ -191,7 +191,7 @@ namespace EditorApp.services
                 }
                 string url = relationship.Uri.ToString();
                 var text = string.Concat(link.Descendants<Text>().Select(linkText => linkText.Text));
-                collected.Add((text, url, link));
+                collected.Add((text, url, link, null));
             }
             foreach (var fieldSimple in mainDocumentPart.Document.Body.Descendants<OpenXmlElement>().Where(element => element.LocalName == "fldSimple"))
             {
@@ -201,7 +201,7 @@ namespace EditorApp.services
 
                 var text = string.Concat(fieldSimple.Descendants<Text>().Select(text => text.Text));
                 if (string.IsNullOrWhiteSpace(text)) text = url;
-                collected.Add((text, url, fieldSimple));
+                collected.Add((text, url, fieldSimple, null));
             }
             string? currentInstr = null;
             bool inField = false;
@@ -241,7 +241,8 @@ namespace EditorApp.services
                     currentInstr += element.InnerText;
                 }
             }
-
+            CollectPlainTextLinks(mainDocumentPart.Document.Body, collected);
+            var checkedUrls = new Dictionary<string, bool>(StringComparer.Ordinal);
             result = new List<(string text, string url, bool isAlive)>(collected.Count);
 
             int total = collected.Count;
@@ -249,10 +250,45 @@ namespace EditorApp.services
             {
                 token.ThrowIfCancellationRequested();
 
-                var (text, url, element) = collected[tryUrlIndex];
-                bool ok = await TryUrlAsync(url, token);
+                var (text, url, element, plainRuns) = collected[tryUrlIndex];
 
-                if (!ok)
+                if (!checkedUrls.TryGetValue(url, out bool ok))
+                {
+                    ok = await TryUrlAsync(url, token);
+                    checkedUrls.Add(url, ok);
+                }
+
+                if (plainRuns != null)
+                {
+                    if (ok)
+                    {
+                        var target = mainDocumentPart.AddHyperlinkRelationship(
+                            new Uri(url, UriKind.Absolute), isExternal: true);
+
+                        var hyperlink = new Hyperlink { Id = target.Id };
+                        plainRuns[0].InsertBeforeSelf(hyperlink);
+
+                        foreach (var run in plainRuns)
+                        {
+                            run.RunProperties ??= new RunProperties();
+                            run.RunProperties.Color = new Color { Val = "0563C1" };
+                            run.RunProperties.Underline = new Underline {
+                                Val = UnderlineValues.Single
+                            };
+                            run.Remove();
+                            hyperlink.AppendChild(run);
+                        }
+                    }
+                    else
+                    {
+                        foreach (var run in plainRuns)
+                        {
+                            run.RunProperties ??= new RunProperties();
+                            run.RunProperties.Color = new Color { Val = "FF0000" };
+                        }
+                    }
+                }
+                else if (!ok && element != null)
                 {
                     PaintLinkRed(element);
                 }
@@ -264,6 +300,117 @@ namespace EditorApp.services
             mainDocumentPart.Document.Save();
             document.Dispose();
             return result;
+        }
+        private static void CollectPlainTextLinks(Body body, List<(string text, string url, OpenXmlElement? element, List<Run>? plainRuns)> collected)
+        {
+            foreach (var paragraph in body.Descendants<Paragraph>())
+            {
+                if (paragraph.Descendants<FieldChar>().Any())
+                    continue;
+
+                var runs = new List<Run>();
+
+                foreach (var child in paragraph.ChildElements.ToList())
+                {
+                    if (child is Run run &&
+                        run.Elements<Text>().Any() &&
+                        run.ChildElements.All(part => part is Text || part is RunProperties))
+                    {
+                        runs.Add(run);
+                        continue;
+                    }
+
+                    CollectLinksFromTextRuns(runs, collected);
+                    runs.Clear();
+                }
+
+                CollectLinksFromTextRuns(runs, collected);
+            }
+        }
+
+        private static void CollectLinksFromTextRuns(
+            List<Run> runs,
+            List<(string text, string url, OpenXmlElement? element, List<Run>? plainRuns)> collected)
+        {
+            if (runs.Count == 0)
+                return;
+
+            const string pattern =
+                @"https?://[^\s<>""«»]+?(?=(?<date>\(дата[ \t]+обращения[ \t]*:)|[\s<>""«»]|$)";
+
+            var pieces = runs.Select(run =>
+                (Run: run, Text: string.Concat(run.Elements<Text>().Select(node => node.Text))))
+                .Where(piece => piece.Text.Length > 0)
+                .ToArray();
+
+            string text = string.Concat(pieces.Select(piece => piece.Text));
+            var matches = Regex.Matches(
+                text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+            int position = 0;
+            int pieceIndex = 0;
+            int offset = 0;
+
+            
+            void CopyUntil(int end, List<Run>? linkRuns = null)
+            {
+                while (position < end)
+                {
+                    var piece = pieces[pieceIndex];
+                    int count = Math.Min(end - position, piece.Text.Length - offset);
+
+                    var copy = (Run)piece.Run.CloneNode(false);
+                    if (piece.Run.RunProperties != null)
+                        copy.RunProperties = (RunProperties)piece.Run.RunProperties.CloneNode(true);
+
+                    copy.AppendChild(new Text(piece.Text.Substring(offset, count)) {
+                        Space = SpaceProcessingModeValues.Preserve
+                    });
+
+                    runs[0].InsertBeforeSelf(copy);
+                    linkRuns?.Add(copy);
+
+                    position += count;
+                    offset += count;
+
+                    if (offset == piece.Text.Length)
+                    {
+                        pieceIndex++;
+                        offset = 0;
+                    }
+                }
+            }
+
+            foreach (Match match in matches)
+            {
+                string url = match.Value;
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                    string.IsNullOrEmpty(uri.Host))
+                {
+                    continue;
+                }
+
+                CopyUntil(match.Index);
+
+                var linkRuns = new List<Run>();
+                CopyUntil(match.Index + match.Length, linkRuns);
+                collected.Add((url, url, null, linkRuns));
+
+                if (match.Groups["date"].Success)
+                {
+                    runs[0].InsertBeforeSelf(new Run(new Text(" ") {
+                        Space = SpaceProcessingModeValues.Preserve
+                    }));
+                }
+            }
+
+            if (position == 0)
+                return;
+
+            CopyUntil(text.Length);
+
+            foreach (var run in runs)
+                run.Remove();
         }
         private static string? ExtractUrlFromHyperlinkInstruction(string? instr)
         {
@@ -279,39 +426,24 @@ namespace EditorApp.services
             token.ThrowIfCancellationRequested();
 
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttp &&
-                 uri.Scheme != Uri.UriSchemeHttps))
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
             {
                 return false;
             }
 
             try
             {
-                using var requestHead = new HttpRequestMessage(HttpMethod.Head, uri);
+                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
                 using var response = await _linkHttpClient.SendAsync(
-                    requestHead,
-                    HttpCompletionOption.ResponseHeadersRead,
-                    token);
-
-                if ((int)response.StatusCode == 405 ||
-                    (int)response.StatusCode == 403)
-                {
-                    using var requestGet = new HttpRequestMessage(HttpMethod.Get, uri);
-                    using var responseGet = await _linkHttpClient.SendAsync(
-                        requestGet,
-                        HttpCompletionOption.ResponseHeadersRead,
-                        token);
-
-                    return responseGet.IsSuccessStatusCode;
-                }
+                    request, HttpCompletionOption.ResponseHeadersRead, token);
 
                 return response.IsSuccessStatusCode;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                throw;
+                return false;
             }
-            catch
+            catch (HttpRequestException)
             {
                 return false;
             }

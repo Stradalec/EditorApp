@@ -13,6 +13,11 @@ import hmac
 from waitress import serve
 from formatter import save_feedback
 import os
+from pathlib import Path
+from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED
+from datetime import datetime, timezone
+from flask import send_file
 
 from classifier import (
     classify_source,
@@ -76,7 +81,12 @@ def collect_usage_stats(response):
     if user_id is None:
         return response
 
-    is_undefined = getattr(g, "source_type", None) == "undefined"
+    source_type = getattr(g, "source_type", None)
+
+    if source_type is None:
+        return response
+
+    is_undefined = source_type == "undefined"
 
     try:
         db = SessionLocal()
@@ -320,7 +330,98 @@ def get_admin_stats():
 
     finally:
         db.close()
-        
+
+@app.route("/admin/feedback/export", methods=["GET"])
+@require_api_key
+@require_admin
+def export_all_feedback():
+
+    base_dir = Path(__file__).resolve().parent
+    formatter_dir = base_dir / "formatter"
+
+    templates = (
+        "default",
+        "strict",
+        "gost_7_0_11_2011"
+    )
+
+    archive_buffer = BytesIO()
+    files_count = 0
+
+    try:
+        with ZipFile(
+            archive_buffer,
+            mode="w",
+            compression=ZIP_DEFLATED
+        ) as archive:
+
+            for template in templates:
+
+                template_dir = formatter_dir / template
+
+                if not template_dir.is_dir():
+                    continue
+
+                for source_dir in template_dir.iterdir():
+
+                    if not source_dir.is_dir():
+                        continue
+
+                    feedback_dir = source_dir / "feedback"
+
+                    if not feedback_dir.is_dir():
+                        continue
+
+                    for feedback_file in feedback_dir.rglob("*.txt"):
+
+                        if feedback_file.is_symlink():
+                            continue
+
+                        if not feedback_file.is_file():
+                            continue
+
+                        relative_path = feedback_file.relative_to(
+                            formatter_dir
+                        )
+
+                        archive.write(
+                            feedback_file,
+                            arcname=relative_path.as_posix()
+                        )
+
+                        files_count += 1
+
+        archive_buffer.seek(0)
+
+        timestamp = datetime.now(timezone.utc).strftime(
+            "%Y%m%d_%H%M%S"
+        )
+
+        logger.info(
+            "[%s] ADMIN_FEEDBACK_EXPORTED admin_id=%s files=%s",
+            g.request_id,
+            g.user_id,
+            files_count
+        )
+
+        return send_file(
+            archive_buffer,
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=f"editorapp_feedback_{timestamp}.zip"
+        )
+
+    except Exception:
+
+        logger.exception(
+            "[%s] ADMIN_FEEDBACK_EXPORT_FAILED",
+            g.request_id
+        )
+
+        return jsonify({
+            "error": "Не удалось экспортировать фидбек",
+            "request_id": g.request_id
+        }), 500        
 @app.route("/register", methods=["POST"])
 def register():
     data = request.get_json(silent=True) or {}
